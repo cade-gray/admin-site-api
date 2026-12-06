@@ -48,8 +48,10 @@ func isValidTokenForUser(db *gorm.DB, tokenString, username string) bool {
 // AuthenticateToken accepts either of two schemes and puts the caller's
 // username and token on the context:
 //
-//   - Authorization: Bearer <token> plus X-User, the original scheme, still
-//     used by scripts, Postman and jokedle-api's clients.
+//   - Authorization: Bearer <token>, optionally with X-User (the original
+//     scheme, still used by scripts, Postman and jokedle-api's clients).
+//     Apps outside COOKIE_DOMAIN, such as platefind.app, get their bearer
+//     token from the one-time code exchange in codes.go.
 //   - The cg_session cookie, shared across COOKIE_DOMAIN, which is how the
 //     browser apps sign in after login.cadegray.dev. The username comes from
 //     the token row rather than a header, and state-changing requests must
@@ -75,19 +77,25 @@ func AuthenticateToken(db *gorm.DB) gin.HandlerFunc {
 				return
 			}
 
-			// Get user from custom header
+			// X-User is optional. When it is sent (the original scheme) the
+			// token must belong to that user; when it is not (apps that got
+			// their token from the /token code exchange, and services such as
+			// platefind-api checking a token through /me) the user is read
+			// from the token row.
 			user := c.GetHeader("X-User")
-			if user == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "X-User header required"})
-				c.Abort()
-				return
-			}
-
-			// Validate token-user combination
-			if !isValidTokenForUser(db, tokenString, user) {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token for user"})
-				c.Abort()
-				return
+			if user != "" {
+				if !isValidTokenForUser(db, tokenString, user) {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token for user"})
+					c.Abort()
+					return
+				}
+			} else {
+				var ok bool
+				if user, ok = userForToken(db, tokenString); !ok {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
+					c.Abort()
+					return
+				}
 			}
 
 			c.Set("user", user)

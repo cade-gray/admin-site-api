@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"errors"
 	"net/http"
+	"time"
 
 	"admin-site-api/lib"
 
@@ -71,8 +73,83 @@ func RegisterAuthRoutes(router *gin.Engine, db *gorm.DB) {
 	// Who the current session belongs to. The browser apps call this on load:
 	// 200 means signed in, 401 means send the visitor to the login page. It is
 	// a GET so it needs no CSRF token.
+	//
+	// id is the stable key other services (platefind-api) store user data
+	// under, since it never changes even if a username ever does.
 	router.GET("/me", lib.AuthenticateToken(db), func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"username": c.GetString("user")})
+		var user User
+		if err := db.Where("username = ?", c.GetString("user")).First(&user).Error; err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"id": user.ID, "username": user.Username})
+	})
+
+	// Step 2 of the code handoff (see lib/codes.go): the login page, already
+	// holding the cookie session, asks for a one-time code to send an app on
+	// another domain. Cookie callers must pass the CSRF check, so a cross-site
+	// page cannot mint codes for a signed-in visitor.
+	router.POST("/codes", lib.AuthenticateToken(db), func(c *gin.Context) {
+		var req struct {
+			RedirectURI         string `json:"redirect_uri"`
+			CodeChallenge       string `json:"code_challenge"`
+			CodeChallengeMethod string `json:"code_challenge_method"`
+		}
+		if err := c.BindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+			return
+		}
+		if req.CodeChallengeMethod != "S256" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "code_challenge_method must be S256"})
+			return
+		}
+
+		code, err := lib.IssueCode(db, c.GetString("user"), req.RedirectURI, req.CodeChallenge, lib.CodeRedirectOrigins(), time.Now())
+		switch {
+		case errors.Is(err, lib.ErrRedirectNotAllowed), errors.Is(err, lib.ErrBadChallenge):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		case err != nil:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create code"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"code": code, "expires_in": int(lib.CodeTTL.Seconds())})
+	})
+
+	// Step 3: the app trades the code and its PKCE verifier for its own bearer
+	// token. No session is needed; the code and verifier are the credential.
+	router.POST("/token", func(c *gin.Context) {
+		var req struct {
+			Code         string `json:"code"`
+			CodeVerifier string `json:"code_verifier"`
+			RedirectURI  string `json:"redirect_uri"`
+		}
+		if err := c.BindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+			return
+		}
+
+		username, err := lib.RedeemCode(db, req.Code, req.CodeVerifier, req.RedirectURI, time.Now())
+		if errors.Is(err, lib.ErrInvalidGrant) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to redeem code"})
+			return
+		}
+
+		var user User
+		if err := db.Where("username = ?", username).First(&user).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant"})
+			return
+		}
+		token, err := lib.GenerateAndStoreToken(db, user.Username)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"token": token, "token_type": "Bearer", "id": user.ID, "username": user.Username})
 	})
 
 	router.POST("/logout", lib.AuthenticateToken(db), func(c *gin.Context) {

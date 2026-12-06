@@ -17,7 +17,9 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 | Method | Path        | Auth required | Description                                                      |
 | ------ | ----------- | ------------- | ---------------------------------------------------------------- |
 | POST   | `/login`    | No            | Authenticate with `username`/`password`; sets the session cookie and returns a bearer token |
-| GET    | `/me`       | Yes           | Returns `{"username": "..."}` for the current session, or 401     |
+| GET    | `/me`       | Yes           | Returns `{"id": 1, "username": "..."}` for the current session, or 401 |
+| POST   | `/codes`    | Yes           | Issues a one-time sign-in code for an app on another domain (called by login-site) |
+| POST   | `/token`    | No            | Trades a code plus its PKCE verifier for a bearer token          |
 | POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
 | GET    | `/projects` | No            | List all projects                                                |
 | POST   | `/joke`     | Yes           | Pull a random joke from the RapidAPI dad-jokes API               |
@@ -54,6 +56,30 @@ cannot produce the header. Bearer requests need no CSRF token, since setting an
 
 Tokens do not expire; they live until `/logout` deletes them.
 
+**3. One-time code, for apps on their own domain.** The cookie only reaches
+apps under `.cadegray.dev`, so an app like PlateFind (`platefind.app`) signs in
+with a short-lived code instead — the OAuth authorization code flow with PKCE,
+minus the parts these apps don't need:
+
+```
+1. platefind.app makes a random code_verifier and sends the visitor to
+   login.cadegray.dev/?redirect_uri=https://platefind.app/&state=...
+     &code_challenge=BASE64URL(SHA256(code_verifier))&code_challenge_method=S256
+2. The visitor signs in (or already is). login-site calls POST /codes with the
+   cookie, gets a code valid for 2 minutes, and sends the visitor back to
+   https://platefind.app/?code=...&state=...
+3. platefind.app calls POST /token {code, code_verifier, redirect_uri} and gets
+   {token, id, username}. It sends Authorization: Bearer <token> from then on.
+```
+
+A code is single-use, bound to its `redirect_uri` and challenge, and only its
+SHA-256 is stored. A code that leaks on the way back is useless without the
+verifier, which never leaves the app. `redirect_uri` must be on an origin in
+`CODE_REDIRECT_ORIGINS`, compared exactly.
+
+Other services check a bearer token by calling `GET /me` with it (no `X-User`
+needed): `id` is the stable key to store a user's data under.
+
 ### Who can call the API
 
 `CORS_ORIGINS` is an explicit allowlist of browser origins. Credentialed CORS
@@ -68,7 +94,14 @@ are unaffected by the allowlist.
 | --- | --- | --- |
 | `CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API, e.g. `https://admin.cadegray.dev,https://login.cadegray.dev`. Empty means no browser app can reach it. |
 | `COOKIE_DOMAIN` | empty | Parent domain the session cookie is shared across, e.g. `.cadegray.dev`. Empty makes the cookie host-only, which is what local dev wants. |
+| `CODE_REDIRECT_ORIGINS` | empty | Comma-separated origins a one-time code may be sent back to, e.g. `https://platefind.app`. Each must also be in `CORS_ORIGINS`. |
 | `COOKIE_SECURE` | `true` | Leave unset in production. Set to `false` only for local HTTP dev, since browsers drop a `Secure` cookie over plain HTTP. |
+
+### Migrations
+
+`auth_db` changes live in `db/migrations/`. Apply each one by hand before the
+deploy that needs it, e.g. `psql -d auth_db -f db/migrations/001_auth_codes.sql`.
+`db/dev-init/` already includes them for a fresh local database.
 
 ## Getting Started
 
