@@ -6,6 +6,7 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 ## Features
 
 - Token-based authentication (login/logout) backed by Postgres
+- Single sign-on for every app under `cadegray.dev` via a shared session cookie
 - PostgreSQL integration via GORM ORM
 - Dockerized for local and remote deployment
 - Environment-based configuration (dev/prod)
@@ -13,14 +14,94 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 
 ## Endpoints
 
-| Method | Path        | Auth required | Description                                                     |
-| ------ | ----------- | ------------- | --------------------------------------------------------------- |
-| POST   | `/login`    | No            | Authenticate with `username`/`password`, returns a bearer token |
-| POST   | `/logout`   | Yes           | Invalidates the bearer token used on the request                |
-| GET    | `/projects` | No            | List all projects                                               |
-| POST   | `/joke`     | Yes           | Pull a random joke from the RapidAPI dad-jokes API              |
+| Method | Path        | Auth required | Description                                                      |
+| ------ | ----------- | ------------- | ---------------------------------------------------------------- |
+| POST   | `/login`    | No            | Authenticate with `username`/`password`; sets the session cookie and returns a bearer token |
+| GET    | `/me`       | Yes           | Returns `{"id": 1, "username": "..."}` for the current session, or 401 |
+| POST   | `/codes`    | Yes           | Issues a one-time sign-in code for an app on another domain (called by login-site) |
+| POST   | `/token`    | No            | Trades a code plus its PKCE verifier for a bearer token          |
+| POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
+| GET    | `/projects` | No            | List all projects                                                |
+| POST   | `/joke`     | Yes           | Pull a random joke from the RapidAPI dad-jokes API               |
 
-Authenticated routes expect an `Authorization: Bearer <token>` header, using a token returned from `/login`.
+## Authentication
+
+Authenticated routes accept either of two schemes. A request carrying both uses
+the header, so an explicit credential always beats whatever the browser attached.
+
+**1. Bearer header** — the original scheme, for scripts, Postman and other
+non-browser clients:
+
+```
+Authorization: Bearer <token from /login>
+X-User: <username>
+```
+
+**2. Session cookie** — how the browser apps sign in. `POST /login` sets two
+cookies on `COOKIE_DOMAIN`, so one login at
+[login.cadegray.dev](https://github.com/cade-gray/login-site) signs the visitor
+in to every app under that domain:
+
+| Cookie | Readable by scripts | Purpose |
+| --- | --- | --- |
+| `cg_session` | No (`HttpOnly`) | The session token. Page scripts never see it. |
+| `cg_csrf` | Yes | The browser half of the double-submit CSRF pair. |
+
+Both are `Secure` and `SameSite=Lax`. Because the cookie travels automatically,
+a cookie-authenticated request that changes state (`POST`, `PUT`, `PATCH`,
+`DELETE`) must also echo the `cg_csrf` value in an `X-CSRF-Token` header. A
+cross-site page can make the browser send the cookie but cannot read it, so it
+cannot produce the header. Bearer requests need no CSRF token, since setting an
+`Authorization` header cross-origin requires passing the preflight first.
+
+Tokens do not expire; they live until `/logout` deletes them.
+
+**3. One-time code, for apps on their own domain.** The cookie only reaches
+apps under `.cadegray.dev`, so an app like PlateFind (`platefind.app`) signs in
+with a short-lived code instead — the OAuth authorization code flow with PKCE,
+minus the parts these apps don't need:
+
+```
+1. platefind.app makes a random code_verifier and sends the visitor to
+   login.cadegray.dev/?redirect_uri=https://platefind.app/&state=...
+     &code_challenge=BASE64URL(SHA256(code_verifier))&code_challenge_method=S256
+2. The visitor signs in (or already is). login-site calls POST /codes with the
+   cookie, gets a code valid for 2 minutes, and sends the visitor back to
+   https://platefind.app/?code=...&state=...
+3. platefind.app calls POST /token {code, code_verifier, redirect_uri} and gets
+   {token, id, username}. It sends Authorization: Bearer <token> from then on.
+```
+
+A code is single-use, bound to its `redirect_uri` and challenge, and only its
+SHA-256 is stored. A code that leaks on the way back is useless without the
+verifier, which never leaves the app. `redirect_uri` must be on an origin in
+`CODE_REDIRECT_ORIGINS`, compared exactly.
+
+Other services check a bearer token by calling `GET /me` with it (no `X-User`
+needed): `id` is the stable key to store a user's data under.
+
+### Who can call the API
+
+`CORS_ORIGINS` is an explicit allowlist of browser origins. Credentialed CORS
+forbids `Access-Control-Allow-Origin: *`, so there is no wildcard option — and
+Caddy must not add `Access-Control-*` headers of its own, or they will conflict
+with the ones the app sets. Server-to-server callers send no `Origin` header and
+are unaffected by the allowlist.
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API, e.g. `https://admin.cadegray.dev,https://login.cadegray.dev`. Empty means no browser app can reach it. |
+| `COOKIE_DOMAIN` | empty | Parent domain the session cookie is shared across, e.g. `.cadegray.dev`. Empty makes the cookie host-only, which is what local dev wants. |
+| `CODE_REDIRECT_ORIGINS` | empty | Comma-separated origins a one-time code may be sent back to, e.g. `https://platefind.app`. Each must also be in `CORS_ORIGINS`. |
+| `COOKIE_SECURE` | `true` | Leave unset in production. Set to `false` only for local HTTP dev, since browsers drop a `Secure` cookie over plain HTTP. |
+
+### Migrations
+
+`auth_db` changes live in `db/migrations/`. Apply each one by hand before the
+deploy that needs it, e.g. `psql -d auth_db -f db/migrations/001_auth_codes.sql`.
+`db/dev-init/` already includes them for a fresh local database.
 
 ## Getting Started
 
