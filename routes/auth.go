@@ -25,6 +25,34 @@ func (User) TableName() string {
 	return "users"
 }
 
+// startSession signs user in: a new token, the shared session cookies, and the
+// token in the body. Password and Google sign-in both end here, so either way
+// the browser holds the same kind of session for the same users row, and
+// every app (PlateFind's sync included, which keys data on users.idusers)
+// sees the same account.
+func startSession(c *gin.Context, db *gorm.DB, user User) {
+	token, err := lib.GenerateAndStoreToken(db, user.Username)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
+		return
+	}
+
+	// The cookie is what signs the browser in across every app under
+	// COOKIE_DOMAIN. The token stays in the body for non-browser clients
+	// (scripts, Postman) that send it back as a bearer header.
+	if err := lib.IssueSessionCookies(c, token); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":  true,
+		"message":  "Login successful",
+		"token":    token,
+		"username": user.Username,
+	})
+}
+
 // RegisterAuthRoutes wires up POST /login and POST /logout.
 func RegisterAuthRoutes(router *gin.Engine, db *gorm.DB) {
 	router.POST("/login", func(c *gin.Context) {
@@ -48,26 +76,7 @@ func RegisterAuthRoutes(router *gin.Engine, db *gorm.DB) {
 			return
 		}
 
-		token, err := lib.GenerateAndStoreToken(db, user.Username)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
-			return
-		}
-
-		// The cookie is what signs the browser in across every app under
-		// COOKIE_DOMAIN. The token stays in the body for non-browser clients
-		// (scripts, Postman) that send it back as a bearer header.
-		if err := lib.IssueSessionCookies(c, token); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"success":  true,
-			"message":  "Login successful",
-			"token":    token,
-			"username": user.Username,
-		})
+		startSession(c, db, user)
 	})
 
 	// Who the current session belongs to. The browser apps call this on load:
