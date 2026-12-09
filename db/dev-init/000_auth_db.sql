@@ -34,6 +34,18 @@ CREATE TABLE IF NOT EXISTS auth_codes (
 
 CREATE INDEX IF NOT EXISTS auth_codes_expires_at ON auth_codes (expires_at);
 
+-- db/migrations/002_user_identities.sql
+CREATE TABLE IF NOT EXISTS user_identities (
+  id         SERIAL       PRIMARY KEY,
+  user_id    INTEGER      NOT NULL REFERENCES users (idusers) ON DELETE CASCADE,
+  provider   VARCHAR(20)  NOT NULL,
+  subject    VARCHAR(255) NOT NULL,
+  email      VARCHAR(320),
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT user_identities_provider_subject UNIQUE (provider, subject),
+  CONSTRAINT user_identities_user_provider    UNIQUE (user_id, provider)
+);
+
 
 -- No seed user here on purpose (jokedle-api's plaintext seed insert won't
 -- bcrypt-compare against this app's /login). Seed one manually per the
