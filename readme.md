@@ -18,6 +18,10 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 | ------ | ----------- | ------------- | ---------------------------------------------------------------- |
 | POST   | `/login`    | No            | Authenticate with `username`/`password`; sets the session cookie and returns a bearer token |
 | GET    | `/me`       | Yes           | Returns `{"id": 1, "username": "..."}` for the current session, or 401 |
+| POST   | `/login/google` | No        | Sign in with a Google ID token linked to a user; same session and response as `/login` |
+| GET    | `/me/google` | Yes          | `{"linked": true, "email": "..."}` or `{"linked": false}` |
+| POST   | `/me/google` | Yes          | Link the Google account in `{credential}` to the signed-in user |
+| DELETE | `/me/google` | Yes          | Unlink the user's Google account                                 |
 | POST   | `/codes`    | Yes           | Issues a one-time sign-in code for an app on another domain (called by login-site) |
 | POST   | `/token`    | No            | Trades a code plus its PKCE verifier for a bearer token          |
 | POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
@@ -77,6 +81,27 @@ SHA-256 is stored. A code that leaks on the way back is useless without the
 verifier, which never leaves the app. `redirect_uri` must be on an origin in
 `CODE_REDIRECT_ORIGINS`, compared exactly.
 
+**4. Sign in with Google.** login-site shows Google's sign-in button (Google
+Identity Services), which hands the page a Google ID token. The page posts it
+to `POST /login/google {"credential": "..."}`. The API checks it itself
+(`lib/google.go`: RS256 signature against Google's published keys, issuer,
+`aud` equal to `GOOGLE_CLIENT_ID`, expiry) and looks up the Google account's
+stable id (`sub`) in auth_db's `user_identities`.
+
+- **Linked**: it starts exactly the session `/login` would, for that user, so
+  the cookie, `/me`, `/codes` and `/token` all behave the same. Apps keyed on
+  the user id, such as PlateFind's sync, see the same account whichever way
+  you signed in.
+- **Not linked**: `403 {"code": "google_not_linked", "email": "..."}`. A Google
+  account never creates a user. login-site asks for the username and password
+  once, then calls `POST /me/google` with the same credential to link them.
+
+Linking always needs both a signed-in session and a fresh Google credential,
+and each Google account links to at most one user, and each user to at most
+one Google account. Matching is on `sub`, never on email. `/login/google`
+only accepts `application/json`, so a cross-site form cannot post to it
+without passing CORS preflight.
+
 Other services check a bearer token by calling `GET /me` with it (no `X-User`
 needed): `id` is the stable key to store a user's data under.
 
@@ -95,12 +120,14 @@ are unaffected by the allowlist.
 | `CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API, e.g. `https://admin.cadegray.dev,https://login.cadegray.dev`. Empty means no browser app can reach it. |
 | `COOKIE_DOMAIN` | empty | Parent domain the session cookie is shared across, e.g. `.cadegray.dev`. Empty makes the cookie host-only, which is what local dev wants. |
 | `CODE_REDIRECT_ORIGINS` | empty | Comma-separated origins a one-time code may be sent back to, e.g. `https://platefind.app`. Each must also be in `CORS_ORIGINS`. |
+| `GOOGLE_CLIENT_ID` | empty | OAuth client ID for Sign in with Google, the same value as login-site's `VITE_GOOGLE_CLIENT_ID`. Public, not a secret. Empty turns the Google routes off (503). |
 | `COOKIE_SECURE` | `true` | Leave unset in production. Set to `false` only for local HTTP dev, since browsers drop a `Secure` cookie over plain HTTP. |
 
 ### Migrations
 
 `auth_db` changes live in `db/migrations/`. Apply each one by hand before the
 deploy that needs it, e.g. `psql -d auth_db -f db/migrations/001_auth_codes.sql`.
+`002_user_identities.sql` adds the Google links.
 `db/dev-init/` already includes them for a fresh local database.
 
 ## Getting Started

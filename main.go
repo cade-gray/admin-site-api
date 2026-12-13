@@ -53,6 +53,13 @@ func main() {
 	routes.RegisterJokeRoutes(router, authDb)
 	routes.RegisterPlateRoutes(router, db)
 	routes.RegisterAuthRoutes(router, authDb)
+
+	// Sign in with Google is off until GOOGLE_CLIENT_ID is set.
+	google := lib.NewGoogleVerifier()
+	if google == nil {
+		log.Println("GOOGLE_CLIENT_ID is empty, so Sign in with Google is off")
+	}
+	routes.RegisterGoogleRoutes(router, authDb, google)
 	routes.RegisterProjectRoutes(router, db)
 
 	router.Run(":4269")

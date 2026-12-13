@@ -110,6 +110,10 @@ func hashCode(code string) string {
 
 // IssueCode stores a new single-use code for username and returns it.
 func IssueCode(db *gorm.DB, username, redirectURI, challenge string, allowed map[string]bool, now time.Time) (string, error) {
+	// expires_at is TIMESTAMP without a zone and comes back read as UTC, so
+	// store UTC: a server whose clock zone isn't UTC would otherwise write
+	// codes that already look expired (or last hours too long).
+	now = now.UTC()
 	if !redirectAllowed(redirectURI, allowed) {
 		return "", ErrRedirectNotAllowed
 	}
@@ -143,6 +147,7 @@ func IssueCode(db *gorm.DB, username, redirectURI, challenge string, allowed map
 // statement, so two racing redemptions of one code cannot both succeed, and a
 // failed attempt still burns the code.
 func RedeemCode(db *gorm.DB, code, verifier, redirectURI string, now time.Time) (string, error) {
+	now = now.UTC() // see IssueCode
 	if code == "" || !codeVerifier.MatchString(verifier) {
 		return "", ErrInvalidGrant
 	}
