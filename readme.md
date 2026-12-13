@@ -262,8 +262,8 @@ The project includes a GitHub Actions workflow (`.github/workflows/deploy.yml`) 
 
 **Workflow Triggers:**
 
-- Push to `main` branch → Build + Deploy
-- Pull requests → Build only (no deployment)
+- Push to `main` branch (including merging a pull request) → Build + Deploy
+- Pull requests themselves don't run it
 
 Your API will be available at your VPS IP on port 4269.
 

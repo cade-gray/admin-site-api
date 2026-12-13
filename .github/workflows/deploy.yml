@@ -1,10 +1,11 @@
 name: Build and Deploy
 
+# Only pushes to main. A merge is already a push to main; a pull_request run
+# would get a read-only cache token, so its build always failed at
+# "cache write denied" and never deployed anything.
 on:
   push:
     branches: [main]
-  pull_request:
-    types: [closed]
 
 env:
   REGISTRY: ghcr.io
