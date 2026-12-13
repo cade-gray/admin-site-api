@@ -21,10 +21,12 @@ services:
       # Leave unset in production. Set to false only for local HTTP dev,
       # where browsers refuse to store a Secure cookie.
       - COOKIE_SECURE=true
-      # Apps on their own domain that sign in through login.cadegray.dev with
-      # a one-time code (they never see the .cadegray.dev cookie). Each one
-      # must also be in CORS_ORIGINS, since it calls POST /token itself.
-      - CODE_REDIRECT_ORIGINS=https://platefind.app
+      # Apps that sign in through login.cadegray.dev with a one-time code and
+      # keep a bearer token of their own: PlateFind (its own domain, so it
+      # never sees the .cadegray.dev cookie) and the admin panel (it needs a
+      # bearer token for jokedle-api). Each one must also be in CORS_ORIGINS,
+      # since it calls POST /token itself.
+      - CODE_REDIRECT_ORIGINS=https://platefind.app,https://admin.cadegray.dev
       # OAuth client ID for Sign in with Google (Google Cloud Console >
       # Credentials > Web application). Public, not a secret; it must match
       # login-site's VITE_GOOGLE_CLIENT_ID. Empty turns Google sign-in off.
