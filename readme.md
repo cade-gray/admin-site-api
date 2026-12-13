@@ -139,7 +139,7 @@ are unaffected by the allowlist.
 | --- | --- | --- |
 | `CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API, e.g. `https://admin.cadegray.dev,https://login.cadegray.dev`. Empty means no browser app can reach it. |
 | `COOKIE_DOMAIN` | empty | Parent domain the session cookie is shared across, e.g. `.cadegray.dev`. Empty makes the cookie host-only, which is what local dev wants. |
-| `CODE_REDIRECT_ORIGINS` | empty | Comma-separated origins a one-time code may be sent back to, e.g. `https://platefind.app`. Each must also be in `CORS_ORIGINS`. |
+| `CODE_REDIRECT_ORIGINS` | empty | Comma-separated origins a one-time code may be sent back to: `https://platefind.app,https://admin.cadegray.dev` in production (the admin panel uses the code flow to get a bearer token for jokedle-api). Each must also be in `CORS_ORIGINS`. |
 | `GOOGLE_CLIENT_ID` | empty | OAuth client ID for Sign in with Google, the same value as login-site's `VITE_GOOGLE_CLIENT_ID`. Public, not a secret. Empty turns the Google routes off (503). |
 | `COOKIE_SECURE` | `true` | Leave unset in production. Set to `false` only for local HTTP dev, since browsers drop a `Secure` cookie over plain HTTP. |
 
