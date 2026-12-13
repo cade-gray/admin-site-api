@@ -17,9 +17,10 @@ var jokeHTTPClient = &http.Client{Timeout: 8 * time.Second}
 
 // RegisterJokeRoutes wires up POST /joke, which pulls a random joke from the
 // RapidAPI dad-jokes API. Requires a valid bearer token (see lib.AuthenticateToken)
-// and the RAPIDAPI_KEY environment variable.
+// and the RAPIDAPI_KEY environment variable. Admins only: it spends the
+// RapidAPI quota.
 func RegisterJokeRoutes(router *gin.Engine, db *gorm.DB) {
-	router.POST("/joke", lib.AuthenticateToken(db), func(c *gin.Context) {
+	router.POST("/joke", lib.AuthenticateToken(db), lib.RequireAdmin(db), func(c *gin.Context) {
 		apiKey := os.Getenv("RAPIDAPI_KEY")
 		if apiKey == "" {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "RAPIDAPI_KEY is not configured"})

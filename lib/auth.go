@@ -133,3 +133,19 @@ func AuthenticateToken(db *gorm.DB) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// RequireAdmin refuses users without is_admin. Use it after AuthenticateToken.
+// Accounts created by Sign in with Google are not admins; every account that
+// existed before them is (db/migrations/003_user_admin_flag.sql).
+func RequireAdmin(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var isAdmin bool
+		err := db.Raw("SELECT is_admin FROM users WHERE username = ?", c.GetString("user")).Scan(&isAdmin).Error
+		if err != nil || !isAdmin {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Admins only"})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}

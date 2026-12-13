@@ -14,11 +14,19 @@ import (
 
 // User is backed by auth_db's users table (schema:
 // https://github.com/cade-gray/jokedle-api/blob/main/auth-db-setup.sql).
-// Password stores a bcrypt hash and is never serialized back to clients.
+// Password stores a bcrypt hash and is never serialized back to clients. It
+// is empty for an account created by Sign in with Google, which has no
+// password and can only sign in with Google.
 type User struct {
 	ID       uint   `json:"id" gorm:"column:idusers;primaryKey"`
 	Username string `json:"username" gorm:"column:username"`
 	Password string `json:"-" gorm:"column:password"`
+	IsAdmin  bool   `json:"is_admin" gorm:"column:is_admin"`
+}
+
+// HasPassword reports whether the user can sign in with a password at all.
+func (u User) HasPassword() bool {
+	return u.Password != ""
 }
 
 func (User) TableName() string {
@@ -71,7 +79,9 @@ func RegisterAuthRoutes(router *gin.Engine, db *gorm.DB) {
 			return
 		}
 
-		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
+		// A Google-only account has no password; refuse it explicitly rather
+		// than trusting bcrypt to reject an empty hash.
+		if !user.HasPassword() || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
 			return
 		}
@@ -84,14 +94,15 @@ func RegisterAuthRoutes(router *gin.Engine, db *gorm.DB) {
 	// a GET so it needs no CSRF token.
 	//
 	// id is the stable key other services (platefind-api) store user data
-	// under, since it never changes even if a username ever does.
+	// under, since it never changes even if a username ever does. is_admin
+	// says whether the account may use the admin tools.
 	router.GET("/me", lib.AuthenticateToken(db), func(c *gin.Context) {
 		var user User
 		if err := db.Where("username = ?", c.GetString("user")).First(&user).Error; err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"id": user.ID, "username": user.Username})
+		c.JSON(http.StatusOK, gin.H{"id": user.ID, "username": user.Username, "is_admin": user.IsAdmin})
 	})
 
 	// Step 2 of the code handoff (see lib/codes.go): the login page, already
