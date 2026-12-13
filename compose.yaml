@@ -11,7 +11,6 @@ services:
       - AUTH_DB_NAME=auth_db
       - DB_PORT=5432
       - DB_SSLMODE=disable
-      - RAPIDAPI_KEY=
       # Browser apps allowed to call this API. Credentialed CORS cannot use a
       # wildcard, so every origin is listed explicitly and Caddy adds none.
       - CORS_ORIGINS=https://admin.cadegray.dev,https://login.cadegray.dev,https://platefind.app

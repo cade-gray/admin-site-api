@@ -278,7 +278,6 @@ func TestGoogleSignInRejectsFormPostsAndBadTokens(t *testing.T) {
 
 func TestGoogleSignUpMakesRegularGoogleOnlyAccount(t *testing.T) {
 	h := newGoogleHarness(t)
-	t.Setenv("RAPIDAPI_KEY", "") // POST /joke answers 500 past the admin check, 403 before it
 	credential := h.idToken("222", googleNewEmail)
 
 	// Without create, an unknown Google account is still refused, so the page
@@ -350,7 +349,7 @@ func TestGoogleSignUpUsernameFallsBackWhenEmailTaken(t *testing.T) {
 
 func TestAdminKeepsAdminRoutes(t *testing.T) {
 	h := newGoogleHarness(t)
-	t.Setenv("RAPIDAPI_KEY", "")
+	fakeJokeAPI(t, http.StatusOK, `{"error":false,"type":"twopart","setup":"S","delivery":"P"}`)
 	h.db.Exec("UPDATE users SET is_admin = true WHERE username = ?", googleTestUser)
 
 	admin := h.browser()
@@ -358,8 +357,11 @@ func TestAdminKeepsAdminRoutes(t *testing.T) {
 	if me := admin.do("GET", "/me", nil, nil); me.body["is_admin"] != true {
 		t.Fatalf("admin /me = %v", me.body)
 	}
-	// Past the admin check: fails only because RAPIDAPI_KEY is unset here.
-	expectStatus(t, "joke as admin", admin.do("POST", "/joke", nil, nil), http.StatusInternalServerError)
+	r := admin.do("POST", "/joke", nil, nil)
+	expectStatus(t, "joke as admin", r, http.StatusOK)
+	if r.body["setup"] != "S" || r.body["punchline"] != "P" {
+		t.Fatalf("joke as admin = %v", r.body)
+	}
 
 	regular := h.browser()
 	expectStatus(t, "regular login", regular.do("POST", "/login", gin.H{"username": googleOtherUser, "password": googleTestPassword}, nil), http.StatusOK)

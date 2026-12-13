@@ -115,7 +115,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["joke"]
             },
-            "description": "Requires a valid bearer token. Server-side requires RAPIDAPI_KEY to be configured."
+            "description": "Requires a valid bearer token for an admin account. Pulls a random two-part joke (pun or misc, safe mode) from JokeAPI (https://jokeapi.dev); no API key needed. Returns {success, setup, punchline, source}."
           },
           "response": []
         }

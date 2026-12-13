@@ -26,7 +26,7 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 | POST   | `/token`    | No            | Trades a code plus its PKCE verifier for a bearer token          |
 | POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
 | GET    | `/projects` | No            | List all projects                                                |
-| POST   | `/joke`     | Yes           | Pull a random joke from the RapidAPI dad-jokes API               |
+| POST   | `/joke`     | Yes (admin)   | Pull a random two-part joke from [JokeAPI](https://jokeapi.dev) (pun and misc, safe mode) |
 
 ## Authentication
 
@@ -159,7 +159,6 @@ jokedle-api's).
 - Go 1.21+
 - Docker & Docker Compose
 - PostgreSQL database
-- A [RapidAPI](https://rapidapi.com/KegenGuyll/api/dad-jokes) key if you want to use `POST /joke`
 
 ### Local Development
 
@@ -172,7 +171,7 @@ jokedle-api's).
 
 2. Set up the database (see [Database Setup](#database-setup) below).
 
-3. Edit `compose.yaml` to set your database credentials and RapidAPI key:
+3. Edit `compose.yaml` to set your database credentials:
 
    ```yaml
    services:
@@ -190,7 +189,6 @@ jokedle-api's).
          - AUTH_DB_NAME=auth_db
          - DB_PORT=5432
          - DB_SSLMODE=disable
-         - RAPIDAPI_KEY=your_rapidapi_key
    ```
 
 4. Build and run with Docker Compose:
@@ -203,8 +201,7 @@ jokedle-api's).
 
    ```sh
    export DB_HOST=localhost DB_USER=gorm DB_PASSWORD=your_secure_password \
-          DB_NAME=admin_db AUTH_DB_NAME=auth_db DB_PORT=5432 DB_SSLMODE=disable \
-          RAPIDAPI_KEY=your_rapidapi_key
+          DB_NAME=admin_db AUTH_DB_NAME=auth_db DB_PORT=5432 DB_SSLMODE=disable
    go run .
    ```
 
@@ -221,7 +218,7 @@ jokedle-api's).
    docker push ghcr.io/cade-gray/admin-site-api:latest
    ```
 
-2. On your VPS, create a `compose.yaml` pointing at the published image, with your production database credentials and RapidAPI key:
+2. On your VPS, create a `compose.yaml` pointing at the published image, with your production database credentials:
 
    ```yaml
    services:
@@ -237,7 +234,6 @@ jokedle-api's).
          - AUTH_DB_NAME=auth_db
          - DB_PORT=5432
          - DB_SSLMODE=disable
-         - RAPIDAPI_KEY=your_rapidapi_key
        restart: always
    ```
 
