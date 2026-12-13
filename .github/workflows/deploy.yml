@@ -86,4 +86,7 @@ jobs:
             docker compose -f compose.dev.yaml up -d
 
             # Clean up old images
-            docker image prune -f
+            # Cleanup only: another deploy on the droplet may be pruning at the same
+            # moment ("a prune operation is already running"), which must not fail a
+            # deploy whose container already started.
+            docker image prune -f || true
