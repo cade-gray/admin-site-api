@@ -29,6 +29,7 @@ const (
 	googleTestClientID = "123-test.apps.googleusercontent.com"
 	googleTestUser     = "google_test"
 	googleOtherUser    = "google_test_other"
+	googleNewEmail     = "new.player@example.com" // username of the account sign-up creates
 	googleTestPassword = "correct horse battery staple"
 	googleTestSubject  = "110169484474386276334"
 	pkceVerifier       = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
@@ -55,7 +56,8 @@ func newGoogleHarness(t *testing.T) *googleHarness {
 	}
 
 	cleanup := func() {
-		for _, u := range []string{googleTestUser, googleOtherUser} {
+		db.Exec("DELETE FROM users WHERE username LIKE 'google-%' OR username = ?", googleNewEmail)
+		for _, u := range []string{googleTestUser, googleOtherUser, googleNewEmail} {
 			db.Exec("DELETE FROM tokens WHERE username = ?", u)
 			db.Exec("DELETE FROM auth_codes WHERE username = ?", u)
 			db.Exec("DELETE FROM users WHERE username = ?", u) // cascades to user_identities
@@ -91,6 +93,7 @@ func newGoogleHarness(t *testing.T) *googleHarness {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterAuthRoutes(router, db)
+	RegisterJokeRoutes(router, db)
 	RegisterGoogleRoutes(router, db, &lib.GoogleVerifier{
 		ClientID: googleTestClientID, CertsURL: certs.URL, Client: certs.Client(), Now: time.Now,
 	})
@@ -271,4 +274,94 @@ func TestGoogleSignInRejectsFormPostsAndBadTokens(t *testing.T) {
 	expectStatus(t, "garbage token", h.browser().do("POST", "/login/google", gin.H{"credential": "not.a.token"}, nil), http.StatusUnauthorized)
 	expectStatus(t, "missing token", h.browser().do("POST", "/login/google", gin.H{}, nil), http.StatusBadRequest)
 	expectStatus(t, "link without session", h.browser().do("POST", "/me/google", gin.H{"credential": h.idToken(googleTestSubject, "")}, nil), http.StatusUnauthorized)
+}
+
+func TestGoogleSignUpMakesRegularGoogleOnlyAccount(t *testing.T) {
+	h := newGoogleHarness(t)
+	t.Setenv("RAPIDAPI_KEY", "") // POST /joke answers 500 past the admin check, 403 before it
+	credential := h.idToken("222", googleNewEmail)
+
+	// Without create, an unknown Google account is still refused, so the page
+	// can offer linking to an existing account instead.
+	expectStatus(t, "no create", h.browser().do("POST", "/login/google", gin.H{"credential": credential}, nil), http.StatusForbidden)
+
+	phone := h.browser()
+	r := phone.do("POST", "/login/google", gin.H{"credential": credential, "create": true}, nil)
+	expectStatus(t, "sign up", r, http.StatusOK)
+	if r.body["username"] != googleNewEmail {
+		t.Fatalf("new username = %v, want the email", r.body["username"])
+	}
+	me := phone.do("GET", "/me", nil, nil)
+	if me.body["is_admin"] != false {
+		t.Fatalf("new account is_admin = %v", me.body["is_admin"])
+	}
+	id := me.body["id"]
+
+	// Signing in again, with or without create, reaches the same account.
+	for _, create := range []bool{true, false} {
+		b := h.browser()
+		expectStatus(t, "sign in again", b.do("POST", "/login/google", gin.H{"credential": h.idToken("222", googleNewEmail), "create": create}, nil), http.StatusOK)
+		if again := b.do("GET", "/me", nil, nil); again.body["id"] != id {
+			t.Fatalf("second sign-in id = %v, want %v", again.body["id"], id)
+		}
+	}
+	var count int64
+	h.db.Table("users").Where("username = ?", googleNewEmail).Count(&count)
+	if count != 1 {
+		t.Fatalf("%d accounts for one Google account", count)
+	}
+
+	// PlateFind's handoff works for it like any other account.
+	r = phone.do("POST", "/codes", gin.H{"redirect_uri": "https://platefind.app/", "code_challenge": pkceChallenge, "code_challenge_method": "S256"}, nil)
+	expectStatus(t, "codes", r, http.StatusOK)
+	r = h.browser().do("POST", "/token", gin.H{"code": r.body["code"], "code_verifier": pkceVerifier, "redirect_uri": "https://platefind.app/"}, nil)
+	expectStatus(t, "token", r, http.StatusOK)
+	if r.body["id"] != id {
+		t.Fatalf("platefind id = %v, want %v", r.body["id"], id)
+	}
+
+	// Not an admin: the admin-only route refuses it.
+	expectStatus(t, "joke as regular user", phone.do("POST", "/joke", nil, nil), http.StatusForbidden)
+
+	// No password, so password sign-in can't reach it, even with an empty one.
+	for _, pw := range []string{"", "anything"} {
+		expectStatus(t, "password login to google-only", h.browser().do("POST", "/login", gin.H{"username": googleNewEmail, "password": pw}, nil), http.StatusUnauthorized)
+	}
+
+	// Google is its only way in, so it can't be unlinked.
+	r = phone.do("GET", "/me/google", nil, nil)
+	if r.body["linked"] != true || r.body["can_unlink"] != false {
+		t.Fatalf("google-only link status = %v", r.body)
+	}
+	expectStatus(t, "unlink google-only", phone.do("DELETE", "/me/google", nil, nil), http.StatusConflict)
+}
+
+func TestGoogleSignUpUsernameFallsBackWhenEmailTaken(t *testing.T) {
+	h := newGoogleHarness(t)
+	// The email is already someone's username, so the new account gets a
+	// name from the Google account id instead.
+	r := h.browser().do("POST", "/login/google", gin.H{"credential": h.idToken("333", googleTestUser), "create": true}, nil)
+	expectStatus(t, "sign up", r, http.StatusOK)
+	name, _ := r.body["username"].(string)
+	if !strings.HasPrefix(name, "google-") || len(name) > maxUsername {
+		t.Fatalf("fallback username = %q", name)
+	}
+}
+
+func TestAdminKeepsAdminRoutes(t *testing.T) {
+	h := newGoogleHarness(t)
+	t.Setenv("RAPIDAPI_KEY", "")
+	h.db.Exec("UPDATE users SET is_admin = true WHERE username = ?", googleTestUser)
+
+	admin := h.browser()
+	expectStatus(t, "admin login", admin.do("POST", "/login", gin.H{"username": googleTestUser, "password": googleTestPassword}, nil), http.StatusOK)
+	if me := admin.do("GET", "/me", nil, nil); me.body["is_admin"] != true {
+		t.Fatalf("admin /me = %v", me.body)
+	}
+	// Past the admin check: fails only because RAPIDAPI_KEY is unset here.
+	expectStatus(t, "joke as admin", admin.do("POST", "/joke", nil, nil), http.StatusInternalServerError)
+
+	regular := h.browser()
+	expectStatus(t, "regular login", regular.do("POST", "/login", gin.H{"username": googleOtherUser, "password": googleTestPassword}, nil), http.StatusOK)
+	expectStatus(t, "joke as regular", regular.do("POST", "/joke", nil, nil), http.StatusForbidden)
 }

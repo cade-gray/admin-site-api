@@ -17,11 +17,11 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 | Method | Path        | Auth required | Description                                                      |
 | ------ | ----------- | ------------- | ---------------------------------------------------------------- |
 | POST   | `/login`    | No            | Authenticate with `username`/`password`; sets the session cookie and returns a bearer token |
-| GET    | `/me`       | Yes           | Returns `{"id": 1, "username": "..."}` for the current session, or 401 |
-| POST   | `/login/google` | No        | Sign in with a Google ID token linked to a user; same session and response as `/login` |
-| GET    | `/me/google` | Yes          | `{"linked": true, "email": "..."}` or `{"linked": false}` |
+| GET    | `/me`       | Yes           | Returns `{"id": 1, "username": "...", "is_admin": true}` for the current session, or 401 |
+| POST   | `/login/google` | No        | Sign in with a Google ID token; with `"create": true`, makes a regular account if none is linked. Same session and response as `/login` |
+| GET    | `/me/google` | Yes          | `{"linked": true, "email": "...", "can_unlink": true}` or `{"linked": false}` |
 | POST   | `/me/google` | Yes          | Link the Google account in `{credential}` to the signed-in user |
-| DELETE | `/me/google` | Yes          | Unlink the user's Google account                                 |
+| DELETE | `/me/google` | Yes          | Unlink the user's Google account (refused for Google-only accounts) |
 | POST   | `/codes`    | Yes           | Issues a one-time sign-in code for an app on another domain (called by login-site) |
 | POST   | `/token`    | No            | Trades a code plus its PKCE verifier for a bearer token          |
 | POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
@@ -92,9 +92,29 @@ stable id (`sub`) in auth_db's `user_identities`.
   the cookie, `/me`, `/codes` and `/token` all behave the same. Apps keyed on
   the user id, such as PlateFind's sync, see the same account whichever way
   you signed in.
-- **Not linked**: `403 {"code": "google_not_linked", "email": "..."}`. A Google
-  account never creates a user. login-site asks for the username and password
-  once, then calls `POST /me/google` with the same credential to link them.
+- **Not linked**: `403 {"code": "google_not_linked", "email": "..."}`. login-site
+  then offers two ways on:
+  - **Create an account**: it posts the same credential again with
+    `"create": true`. Anyone with a Google account can do this. The new
+    account has no password (it signs in only with Google), is linked to
+    that Google account, and is **not an admin**. Its username is the
+    verified Google email, or `google-<hash>` when the email is taken or too
+    long.
+  - **Link to an existing account**: the visitor signs in with their
+    username and password once, and login-site calls `POST /me/google` with
+    the credential.
+
+**Admins.** `users.is_admin` (migration 003) says who can use the admin
+tools. Every account that existed before Google sign-up is an admin; accounts
+made through Google are not. `lib.RequireAdmin` guards `POST /joke`, and
+jokedle-api checks the same column for its protected routes. Every account,
+admin or not, can use `/me`, `/codes`, `/token` and `/me/google`, so PlateFind
+sync works for all of them. To make someone an admin, for now:
+`UPDATE users SET is_admin = true WHERE username = '...';`
+
+A Google-only account can't be unlinked from Google (`DELETE /me/google`
+answers 409), since that would leave it no way to sign in, and `/login`
+refuses it whatever password is given.
 
 Linking always needs both a signed-in session and a fresh Google credential,
 and each Google account links to at most one user, and each user to at most
@@ -127,7 +147,9 @@ are unaffected by the allowlist.
 
 `auth_db` changes live in `db/migrations/`. Apply each one by hand before the
 deploy that needs it, e.g. `psql -d auth_db -f db/migrations/001_auth_codes.sql`.
-`002_user_identities.sql` adds the Google links.
+`002_user_identities.sql` adds the Google links, and `003_user_admin_flag.sql`
+adds `users.is_admin` (run it before deploying code that reads it, including
+jokedle-api's).
 `db/dev-init/` already includes them for a fresh local database.
 
 ## Getting Started

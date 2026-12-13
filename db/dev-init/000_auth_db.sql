@@ -18,7 +18,8 @@ CREATE TABLE tokens (
 CREATE TABLE users (
   idusers SERIAL PRIMARY KEY,
   username VARCHAR(45) NOT NULL,
-  password VARCHAR(100) NOT NULL,
+  password VARCHAR(100) NOT NULL,  -- bcrypt hash; '' for accounts that sign in only with Google
+  is_admin BOOLEAN NOT NULL DEFAULT false,  -- db/migrations/003_user_admin_flag.sql
   CONSTRAINT username_unique UNIQUE (username)
 );
 
