@@ -94,6 +94,7 @@ func newGoogleHarness(t *testing.T) *googleHarness {
 	router := gin.New()
 	RegisterAuthRoutes(router, db)
 	RegisterJokeRoutes(router, db)
+	RegisterUserRoutes(router, db)
 	RegisterGoogleRoutes(router, db, &lib.GoogleVerifier{
 		ClientID: googleTestClientID, CertsURL: certs.URL, Client: certs.Client(), Now: time.Now,
 	})
