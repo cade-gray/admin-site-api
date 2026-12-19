@@ -27,6 +27,9 @@ This project is designed for learning, prototyping, and as a foundation for a pr
 | POST   | `/logout`   | Yes           | Invalidates the token on the request and clears the session cookie |
 | GET    | `/projects` | No            | List all projects                                                |
 | POST   | `/joke`     | Yes (admin)   | Pull a random two-part joke from [JokeAPI](https://jokeapi.dev) (pun and misc, safe mode) |
+| GET    | `/users`    | Yes (admin)   | Every account: `[{"id", "username", "is_admin", "has_password", "google_email"}]`, admins first |
+| POST   | `/users`    | Yes (admin)   | Create a password account from `{username, password, is_admin}` (password 12–72 bytes); 409 if the username is taken |
+| PATCH  | `/users/:id` | Yes (admin)  | Grant or remove admin rights with `{"is_admin": true}`; an admin can't remove their own |
 
 ## Authentication
 
@@ -109,8 +112,10 @@ tools. Every account that existed before Google sign-up is an admin; accounts
 made through Google are not. `lib.RequireAdmin` guards `POST /joke`, and
 jokedle-api checks the same column for its protected routes. Every account,
 admin or not, can use `/me`, `/codes`, `/token` and `/me/google`, so PlateFind
-sync works for all of them. To make someone an admin, for now:
-`UPDATE users SET is_admin = true WHERE username = '...';`
+sync works for all of them. To make someone an admin, use the Users page in
+the admin panel (admin.cadegray.dev/users), which calls `/users`. The change
+applies on the account's next request; no sign-out is needed. An admin can't
+remove their own rights, so the panel can never be left without one.
 
 A Google-only account can't be unlinked from Google (`DELETE /me/google`
 answers 409), since that would leave it no way to sign in, and `/login`
@@ -317,7 +322,7 @@ For local Docker dev, `db/dev-init/000_auth_db.sql` creates and grants `auth_db`
 
 ### Creating a login user
 
-`POST /login` checks `auth_db`'s `users` table for a bcrypt-hashed password. There's no signup endpoint yet, so seed a user manually. From a Go shell (`go run`) or `gorm` console:
+`POST /login` checks `auth_db`'s `users` table for a bcrypt-hashed password. Once one admin exists, make further accounts from the admin panel's Users page (`POST /users`). The first admin has to be seeded manually. From a Go shell (`go run`) or `gorm` console:
 
 ```go
 hashed, _ := bcrypt.GenerateFromPassword([]byte("your-password"), bcrypt.DefaultCost)
